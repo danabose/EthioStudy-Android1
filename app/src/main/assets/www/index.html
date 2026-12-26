@@ -116,7 +116,34 @@
         <div id="themeGrid" class="theme-grid"></div></section>
       <section class="panel"><div class="section-title"><div><span class="eyebrow">MULTILINGUAL SUPPORT</span><h2>Response language</h2></div></div>
         <label class="select-label" for="languageSelect">Tutor response language</label><select id="languageSelect" class="select wide-select"></select>
-        <div class="status-card"><strong>Language Bridge · optional ONNX Runtime</strong><p>Hakim and cloud models follow multilingual prompts directly. An offline translation model is not bundled; the bridge is an honest optional integration point, not a translation service running in the background.</p><span class="status-pill">Not installed · no translation engine active</span></div>
+      </section>
+      <section class="panel" aria-labelledby="nllbTitle">
+        <div class="section-title"><div><span class="eyebrow">ON-DEVICE · NO NETWORK AFTER SETUP</span><h2 id="nllbTitle">Offline language interpreter</h2></div></div>
+        <p class="muted">Real NLLB-200 distilled 600M INT8 translation among English, Amharic, Afaan Oromo, Tigrinya and Somali. Download the complete 630 MB model once; translation then runs locally. This is a translator, not a chat tutor.</p>
+        <p class="muted warning">⚠ The model can use over 1 GB of working memory while translating. A phone with 6 GB RAM may be under pressure; close other apps first. Loading it unloads Hakim from memory, and vice versa.</p>
+        <div class="nllb-consent"><label for="nllbLicenseConsent"><input id="nllbLicenseConsent" type="checkbox"> I accept the model's <strong>CC BY-NC 4.0</strong> terms (non-commercial use only).</label><button class="text-button" type="button" onclick="EthioStudy.openNllbLicense()">Read license</button></div>
+        <div class="nllb-status-row"><span id="nllbStatus" class="status-pill">Checking model files…</span><span id="nllbProgressText" class="muted"></span></div>
+        <div id="nllbProgressTrack" class="download-track"><div id="nllbProgressFill" class="download-fill"></div></div>
+        <div class="button-row nllb-actions">
+          <button id="nllbDownloadButton" class="primary" type="button" onclick="startNllbDownload()">Download · 630 MB</button>
+          <button id="nllbCancelDownloadButton" class="secondary hidden" type="button" onclick="EthioStudy.cancelNllbDownload()">Pause download</button>
+          <button id="nllbLoadButton" class="secondary hidden" type="button" onclick="EthioStudy.loadNllbModel()">Load translator</button>
+          <button id="nllbUnloadButton" class="secondary hidden" type="button" onclick="EthioStudy.unloadNllbModel()">Unload</button>
+          <button id="nllbDeleteButton" class="secondary hidden" type="button" onclick="deleteNllbModel()">Delete downloaded files</button>
+        </div>
+        <div class="nllb-language-row">
+          <label class="select-label" for="nllbSourceLanguage">Translate from<select id="nllbSourceLanguage" class="select wide-select">
+            <option value="en">English</option><option value="am">Amharic (አማርኛ)</option><option value="om">Afaan Oromo</option><option value="ti">Tigrinya (ትግርኛ)</option><option value="so">Somali (Af-Soomaali)</option>
+          </select></label>
+          <label class="select-label" for="nllbTargetLanguage">Translate to<select id="nllbTargetLanguage" class="select wide-select">
+            <option value="am">Amharic (አማርኛ)</option><option value="en">English</option><option value="om">Afaan Oromo</option><option value="ti">Tigrinya (ትግርኛ)</option><option value="so">Somali (Af-Soomaali)</option>
+          </select></label>
+        </div>
+        <label class="select-label" for="nllbInput" style="margin-top:10px">Text to translate</label>
+        <textarea id="nllbInput" class="nllb-input" rows="4" maxlength="3000" placeholder="Type or paste a short passage…"></textarea>
+        <div class="button-row nllb-actions"><button id="nllbTranslateButton" class="primary" type="button" onclick="translateOffline()" disabled>Translate offline</button>
+          <button id="nllbCancelTranslationButton" class="secondary hidden" type="button" onclick="cancelOfflineTranslation()">Stop translation</button></div>
+        <div id="nllbOutput" class="nllb-output" aria-live="polite">Your translation will appear here.</div>
       </section>
       <section class="panel"><div class="section-title"><div><span class="eyebrow">OPTIONAL CLOUD PROVIDERS</span><h2>Secure API keys</h2></div></div>
         <p class="muted">Keys are encrypted with Android Keystore and are never displayed back to the web UI. Offline AI does not need a key.</p>

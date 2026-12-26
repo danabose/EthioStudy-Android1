@@ -9,14 +9,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.produceIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
@@ -31,9 +33,22 @@ class StudyBridge(private val activity: MainActivity) {
     private val downloadConnections = ConcurrentHashMap<String, HttpURLConnection>()
     private val cancelledDownloads = ConcurrentHashMap.newKeySet<String>()
     private val modelDirectory = File(activity.filesDir, "models").apply { mkdirs() }
+    private val nllbDirectory = File(activity.filesDir, "nllb-200-distilled-600m-ct2-int8").apply { mkdirs() }
     private val workspaceDirectory = File(activity.filesDir, "workspace").apply { mkdirs() }
+    private val nllbDownloadId = "nllb-200"
 
     data class Model(val id: String, val label: String, val repo: String, val file: String, val size: String)
+    private data class NllbArtifact(val name: String, val bytes: Long, val sha256: String)
+
+    private val nllbArtifacts = listOf(
+        NllbArtifact("model.bin", 622_595_991L, "ed1beaf75134de7505315a5223162f56acff397eff6b50638a500d3936fe707b"),
+        NllbArtifact("config.json", 159L, "0c2f6fa2057c7264d052fb4a62ba3476eeae70487acddfa8e779a53a00cbf44c"),
+        NllbArtifact("shared_vocabulary.txt", 2_568_098L, "a132a83330f45514c2476eb81d1d69b3c41762264d16ce0a7ea982e5d6c728e5"),
+        NllbArtifact("sentencepiece.bpe.model", 4_852_054L, "14bb8dfb35c0ffdea7bc01e56cea38b9e3d5efcdcb9c251d6b40538e1aab555a")
+    )
+    private val nllbModelBytes = nllbArtifacts.sumOf { it.bytes }
+    private val nllbRevision = "302d78f00e6fdb50a1064059df7c392b735e9d05"
+    private val nllbRepository = "JustFrederik/nllb-200-distilled-600M-ct2-int8"
     private val models = listOf(
         Model("hakim-0.5b", "Hakim 0.5B · Fast", "Qwen/Qwen2.5-0.5B-Instruct-GGUF", "qwen2.5-0.5b-instruct-q4_k_m.gguf", "~400 MB"),
         Model("hakim-0.6b", "Hakim 0.6B · Think", "unsloth/Qwen3-0.6B-GGUF", "Qwen3-0.6B-Q4_K_M.gguf", "~500 MB"),
@@ -46,6 +61,7 @@ class StudyBridge(private val activity: MainActivity) {
         .put("books", store.booksJson())
         .put("notes", store.notesJson())
         .put("models", modelsJson())
+        .put("nllb", nllbStatusJson())
         .put("settings", settingsJson())
         .put("files", filesJson())
         .toString()
@@ -75,6 +91,15 @@ class StudyBridge(private val activity: MainActivity) {
         scope.launch {
             runCatching { store.addDocument(uri) }
                 .onSuccess { sendEvent("sourceAdded", "", it) }
+                .onFailure { sendError("", it) }
+        }
+    }
+
+    @JavascriptInterface
+    fun unloadNllbModel() {
+        scope.launch {
+            runCatching { NllbNative.unload() }
+                .onSuccess { sendEvent("nllbModelUnloaded", "", nllbStatusJson()) }
                 .onFailure { sendError("", it) }
         }
     }
@@ -138,12 +163,244 @@ class StudyBridge(private val activity: MainActivity) {
 
     @JavascriptInterface
     fun saveSetting(key: String, value: String) {
-        val allowed = setOf("theme", "language", "provider", "cloudProvider", "cloudModel", "cloudModelOpenai", "cloudModelGemini", "selectedModel", "agentic")
+        val allowed = setOf("theme", "language", "provider", "cloudProvider", "cloudModel", "cloudModelOpenai", "cloudModelGemini", "selectedModel", "agentic", "nllbLicenseAccepted")
         if (key !in allowed) {
             sendError("", IllegalArgumentException("Unsupported setting."))
             return
         }
+        if (key == "nllbLicenseAccepted" && value !in setOf("true", "false")) {
+            sendError("", IllegalArgumentException("Invalid NLLB license selection."))
+            return
+        }
         store.putSetting(key, value.take(300))
+    }
+
+    @JavascriptInterface
+    fun openNllbLicense() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://creativecommons.org/licenses/by-nc/4.0/"))
+        runCatching { activity.startActivity(intent) }.onFailure { sendError("", it) }
+    }
+
+    @JavascriptInterface
+    fun nllbStatus(): String = nllbStatusJson().toString()
+
+    @JavascriptInterface
+    fun startNllbDownload() {
+        if (store.getSetting("nllbLicenseAccepted", "false") != "true") {
+            sendError(nllbDownloadId, IllegalStateException("Accept the NLLB model's CC BY-NC 4.0 terms before downloading it."))
+            return
+        }
+        if (downloadJobs.containsKey(nllbDownloadId)) return
+        cancelledDownloads.remove(nllbDownloadId)
+        val thread = Thread({
+            var completed = false
+            var cancelled = false
+            var failure: Exception? = null
+            try {
+                nllbArtifacts.forEach { artifact -> downloadNllbArtifact(artifact) }
+                completed = true
+            } catch (_: InterruptedException) {
+                cancelled = true
+            } catch (error: Exception) {
+                if (nllbDownloadId in cancelledDownloads) {
+                    cancelled = true
+                } else {
+                    failure = error
+                }
+            } finally {
+                downloadConnections.remove(nllbDownloadId)?.disconnect()
+                downloadJobs.remove(nllbDownloadId)
+                cancelledDownloads.remove(nllbDownloadId)
+            }
+            if (completed) sendEvent("nllbDownloadComplete", nllbDownloadId, nllbStatusJson())
+            else if (cancelled) sendEvent("nllbDownloadCancelled", nllbDownloadId, nllbStatusJson())
+            else failure?.let { sendError(nllbDownloadId, it) }
+        }, "ethiostudy-nllb-download")
+        if (downloadJobs.putIfAbsent(nllbDownloadId, thread) == null) thread.start()
+    }
+
+    @JavascriptInterface
+    fun cancelNllbDownload() = cancelDownload(nllbDownloadId)
+
+    @JavascriptInterface
+    fun deleteNllbModel() {
+        if (downloadJobs.containsKey(nllbDownloadId)) {
+            sendError(nllbDownloadId, IllegalStateException("Pause the NLLB download before deleting its files."))
+            return
+        }
+        scope.launch {
+            runCatching {
+                NllbNative.unload()
+                nllbArtifacts.forEach { artifact ->
+                    listOf(File(nllbDirectory, artifact.name), File(nllbDirectory, "${artifact.name}.part"))
+                        .filter { it.exists() }
+                        .forEach { check(it.delete()) { "Could not delete ${artifact.name}." } }
+                }
+            }.onSuccess { sendEvent("nllbModelDeleted", "", nllbStatusJson()) }
+                .onFailure { sendError("", it) }
+        }
+    }
+
+    @JavascriptInterface
+    fun loadNllbModel() {
+        scope.launch {
+            runCatching {
+                nllbArtifacts.forEach { artifact ->
+                    val file = File(nllbDirectory, artifact.name)
+                    require(file.isFile && file.length() == artifact.bytes) {
+                        "Download all four NLLB model files before loading the translator."
+                    }
+                }
+                NativeInference.stop()
+                NativeInference.unload()
+                NllbNative.load(nllbDirectory.absolutePath)
+            }.onSuccess { sendEvent("nllbModelLoaded", "", nllbStatusJson()) }
+                .onFailure { sendError("", it) }
+        }
+    }
+
+    @JavascriptInterface
+    fun translateOffline(text: String, sourceLanguage: String, targetLanguage: String, requestId: String) {
+        val languages = mapOf(
+            "en" to "eng_Latn",
+            "am" to "amh_Ethi",
+            "om" to "gaz_Latn",
+            "ti" to "tir_Ethi",
+            "so" to "som_Latn"
+        )
+        val sourceTag = languages[sourceLanguage]
+        val targetTag = languages[targetLanguage]
+        if (sourceTag == null || targetTag == null || sourceLanguage == targetLanguage) {
+            sendError(requestId, IllegalArgumentException("Choose two different supported languages."))
+            return
+        }
+        if (text.isBlank()) {
+            sendError(requestId, IllegalArgumentException("Enter text to translate."))
+            return
+        }
+        if (!NllbNative.isLoaded) {
+            sendError(requestId, IllegalStateException("Load the NLLB model before translating offline."))
+            return
+        }
+        scope.launch {
+            runCatching { NllbNative.translate(text, sourceTag, targetTag) }
+                .onSuccess { sendEvent("nllbTranslationComplete", requestId, JSONObject().put("text", it)) }
+                .onFailure { sendError(requestId, it) }
+        }
+    }
+
+    @JavascriptInterface
+    fun cancelOfflineTranslation() {
+        NllbNative.cancel()
+    }
+
+    private fun downloadNllbArtifact(artifact: NllbArtifact) {
+        val target = File(nllbDirectory, artifact.name)
+        val part = File(nllbDirectory, "${artifact.name}.part")
+        if (target.isFile && target.length() == artifact.bytes && sha256(target) == artifact.sha256) return
+        if (target.exists()) check(target.delete()) { "Could not replace the incomplete ${artifact.name}." }
+        if (part.length() > artifact.bytes) check(part.delete()) { "Could not reset the oversized ${artifact.name} download." }
+        if (part.length() == artifact.bytes) {
+            if (sha256(part) == artifact.sha256) {
+                check(part.renameTo(target)) { "Could not finalize ${artifact.name}." }
+                return
+            }
+            check(part.delete()) { "Could not discard the corrupt ${artifact.name} download." }
+        }
+
+        check(nllbDownloadId !in cancelledDownloads) { "Download cancelled." }
+        val startBytes = part.length()
+        val connection = (URL("https://huggingface.co/$nllbRepository/resolve/$nllbRevision/${artifact.name}?download=true")
+            .openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            setRequestProperty("User-Agent", "EthioStudyPro/1.6")
+            if (startBytes > 0) setRequestProperty("Range", "bytes=$startBytes-")
+        }
+        downloadConnections[nllbDownloadId] = connection
+        try {
+            val response = connection.responseCode
+            if (response == 416 && startBytes == artifact.bytes && sha256(part) == artifact.sha256) {
+                check(part.renameTo(target)) { "Could not finalize ${artifact.name}." }
+                return
+            }
+            require(response in 200..299) { "${artifact.name} download failed with HTTP $response." }
+            val append = startBytes > 0 && response == HttpURLConnection.HTTP_PARTIAL
+            if (append) {
+                val range = connection.getHeaderField("Content-Range").orEmpty()
+                require(range.startsWith("bytes $startBytes-")) { "The server returned an invalid resume range for ${artifact.name}." }
+            } else if (startBytes > 0) {
+                check(part.delete()) { "Could not restart the ${artifact.name} download." }
+            }
+            val initialBytes = if (append) startBytes else 0L
+            connection.inputStream.use { input ->
+                FileOutputStream(part, append).use { output ->
+                    val buffer = ByteArray(128 * 1024)
+                    var received = initialBytes
+                    var lastReportedBytes = initialBytes
+                    while (true) {
+                        if (nllbDownloadId in cancelledDownloads) throw InterruptedException("Download cancelled.")
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        received += count
+                        require(received <= artifact.bytes) { "The ${artifact.name} download exceeded its expected size." }
+                        if (received - lastReportedBytes < 1024 * 1024 && received < artifact.bytes) continue
+                        lastReportedBytes = received
+                        val overallBytes = (nllbCompletedBytes() + received).coerceAtMost(nllbModelBytes)
+                        val percent = (overallBytes * 100 / nllbModelBytes).toInt().coerceIn(0, 100)
+                        sendEvent("nllbDownloadProgress", nllbDownloadId,
+                            JSONObject().put("file", artifact.name).put("received", received)
+                                .put("fileBytes", artifact.bytes).put("overallBytes", overallBytes)
+                                .put("totalBytes", nllbModelBytes).put("percent", percent))
+                    }
+                    output.fd.sync()
+                }
+            }
+            require(part.length() == artifact.bytes) {
+                "Incomplete ${artifact.name} download: received ${part.length()} of ${artifact.bytes} bytes. Resume it when connected."
+            }
+            if (sha256(part) != artifact.sha256) {
+                check(part.delete()) { "The ${artifact.name} checksum failed, and its partial file could not be removed." }
+                error("The ${artifact.name} checksum did not match; its partial file was discarded.")
+            }
+            check(part.renameTo(target)) { "Could not finalize ${artifact.name}." }
+        } finally {
+            connection.disconnect()
+            downloadConnections.remove(nllbDownloadId, connection)
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun nllbCompletedBytes(): Long = nllbArtifacts.sumOf { artifact ->
+        File(nllbDirectory, artifact.name).takeIf { it.isFile && it.length() == artifact.bytes }?.length() ?: 0L
+    }
+
+    private fun nllbStatusJson(): JSONObject {
+        val completeBytes = nllbCompletedBytes()
+        val partialBytes = nllbArtifacts.sumOf {
+            File(nllbDirectory, "${it.name}.part").length().coerceAtMost(it.bytes)
+        }
+        val ready = completeBytes == nllbModelBytes
+        return JSONObject().put("ready", ready).put("downloadedBytes", completeBytes)
+            .put("totalBytes", nllbModelBytes)
+            .put("partialBytes", partialBytes)
+            .put("percent", ((completeBytes + partialBytes).coerceAtMost(nllbModelBytes) * 100 / nllbModelBytes).toInt())
+            .put("downloading", downloadJobs.containsKey(nllbDownloadId))
+            .put("loaded", NllbNative.isLoaded)
+            .put("licenseAccepted", store.getSetting("nllbLicenseAccepted", "false") == "true")
     }
 
     @JavascriptInterface
@@ -259,6 +516,8 @@ class StudyBridge(private val activity: MainActivity) {
             runCatching {
                 val file = modelFile(modelId)
                 require(file.isFile && file.length() > 0) { "Download or import this model before selecting it." }
+                NllbNative.cancel()
+                NllbNative.unload()
                 check(NativeInference.load(file.absolutePath)) { "llama.cpp could not load this GGUF file. Verify its architecture and file integrity." }
                 store.putSetting("selectedModel", modelId)
                 JSONObject().put("id", modelId).put("name", models.find { it.id == modelId }?.label ?: file.name)
@@ -297,19 +556,37 @@ ${question.take(1000)}
 <|im_start|>assistant
 """
             sendEvent("chatStarted", requestId, JSONObject()
-                .put("model", if (provider == "offline") modelName else store.getSetting("cloudModel", "gemini-2.0-flash"))
+                .put("model", if (provider == "offline") modelName else store.getSetting("cloudModel", "gemini-3.5-flash-lite"))
                 .put("sourceCount", passages.size).put("proofs", proofMap))
             if (provider == "offline") {
-                var failed = false
-                NativeInference.stream(prompt).catch { error ->
-                    if (error !is CancellationException) {
-                        failed = true
-                        sendError(requestId, error)
+                try {
+                    val tokenChannel = NativeInference.stream(prompt).produceIn(this)
+                    var tokenCount = 0
+                    try {
+                        while (true) {
+                            val next = withTimeoutOrNull(120_000) { tokenChannel.receiveCatching() }
+                                ?: run {
+                                    NativeInference.stop()
+                                    val detail = if (tokenCount == 0) "No first token arrived" else "Token generation stalled"
+                                    error("$detail within 120 seconds. Stop, close other apps, and reload the Hakim model.")
+                                }
+                            if (next.isClosed) {
+                                next.exceptionOrNull()?.let { throw it }
+                                break
+                            }
+                            val token = next.getOrNull() ?: continue
+                            tokenCount += 1
+                            sendEvent("chatToken", requestId, JSONObject().put("text", token))
+                        }
+                    } finally {
+                        tokenChannel.cancel()
                     }
-                }.collect { token ->
-                    sendEvent("chatToken", requestId, JSONObject().put("text", token))
+                    sendEvent("chatComplete", requestId, JSONObject().put("cancelled", NativeInference.wasStoppedByUser))
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    sendError(requestId, error)
                 }
-                if (!failed) sendEvent("chatComplete", requestId, JSONObject())
             } else {
                 val result = runCatching { cloudCompletion(provider, question, context, languageInstruction) }
                 result
@@ -409,7 +686,7 @@ ${question.take(1000)}
         val isOpenAi = provider == "openai"
         val key = readSecret("${if (isOpenAi) "openai" else "gemini"}_key")
             ?: error("Save the ${if (isOpenAi) "OpenAI" else "Google Gemini"} API key in Settings first.")
-        val model = store.getSetting("cloudModel", if (isOpenAi) "gpt-4o-mini" else "gemini-2.0-flash")
+        val model = store.getSetting("cloudModel", if (isOpenAi) "gpt-4o-mini" else "gemini-3.5-flash-lite")
         val endpoint = if (isOpenAi) "https://api.openai.com/v1/chat/completions" else
             "https://generativelanguage.googleapis.com/v1beta/models/${Uri.encode(model)}:generateContent?key=${Uri.encode(key)}"
         val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
@@ -461,11 +738,12 @@ ${question.take(1000)}
         .put("language", store.getSetting("language", "Auto (Match Question)"))
         .put("provider", store.getSetting("provider", "offline"))
         .put("cloudProvider", store.getSetting("cloudProvider", "gemini"))
-        .put("cloudModel", store.getSetting("cloudModel", "gemini-2.0-flash"))
+        .put("cloudModel", store.getSetting("cloudModel", "gemini-3.5-flash-lite"))
         .put("cloudModelOpenai", store.getSetting("cloudModelOpenai", "gpt-4o-mini"))
-        .put("cloudModelGemini", store.getSetting("cloudModelGemini", "gemini-2.0-flash"))
+        .put("cloudModelGemini", store.getSetting("cloudModelGemini", "gemini-3.5-flash-lite"))
         .put("selectedModel", store.getSetting("selectedModel", "hakim-0.5b"))
         .put("agentic", store.getSetting("agentic", "false") == "true")
+        .put("nllbLicenseAccepted", store.getSetting("nllbLicenseAccepted", "false") == "true")
         .put("openaiKeySaved", readSecret("openai_key") != null)
         .put("geminiKeySaved", readSecret("gemini_key") != null)
 
@@ -541,6 +819,7 @@ ${question.take(1000)}
 
     fun dispose() {
         NativeInference.stop()
+        NllbNative.cancel()
         scope.cancel()
         downloadConnections.values.forEach { it.disconnect() }
         downloadJobs.values.forEach { it.interrupt() }

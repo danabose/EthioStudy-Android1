@@ -12,6 +12,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 object NativeInference {
     @Volatile private var loadedPath: String? = null
     private val stopped = AtomicBoolean(false)
+    private val stoppedByUser = AtomicBoolean(false)
+    val wasStoppedByUser: Boolean get() = stoppedByUser.get()
 
     init {
         System.loadLibrary("ethiostudy_jni")
@@ -28,6 +30,8 @@ object NativeInference {
 
     fun stream(prompt: String): Flow<String> = callbackFlow<String> {
         stopped.set(false)
+        stoppedByUser.set(false)
+        nativeResetStop()
         check(loadedPath != null) { "Choose and download a Hakim model before starting offline chat." }
         launch(Dispatchers.IO) {
             nativeGenerate(prompt, 512) { bytes ->
@@ -42,6 +46,7 @@ object NativeInference {
     }.buffer(Channel.UNLIMITED)
 
     fun stop() {
+        stoppedByUser.set(true)
         stopped.set(true)
         nativeStop()
     }
@@ -53,6 +58,7 @@ object NativeInference {
     }
 
     private external fun nativeLoadModel(path: String, contextSize: Int): Boolean
+    private external fun nativeResetStop()
     private external fun nativeGenerate(prompt: String, maxTokens: Int, onToken: (String) -> Unit)
     private external fun nativeStop()
     private external fun nativeUnload()

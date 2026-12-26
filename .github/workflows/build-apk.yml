@@ -59,6 +59,9 @@ jobs:
         run: |
           git clone --depth 1 --branch v1.1.1 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
 
+      - name: Fetch pinned offline translation engine
+        run: bash .github/scripts/prepare-native-deps.sh
+
       - name: Configure release signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

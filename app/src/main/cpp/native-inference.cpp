@@ -190,7 +190,6 @@ extern "C" JNIEXPORT void JNICALL
 Java_et_tanahike_ethiostudy_NativeInference_nativeGenerate(
     JNIEnv * env, jobject, jstring prompt, jint max_tokens, jobject callback) {
     std::lock_guard<std::mutex> guard(inference_mutex);
-    stop_requested.store(false);
     if (model == nullptr || context == nullptr) {
         throw_java(env, "Load a GGUF model before generating a response.");
         return;
@@ -276,6 +275,11 @@ Java_et_tanahike_ethiostudy_NativeInference_nativeGenerate(
     }
     llama_sampler_free(sampler);
     llama_batch_ext_free(batch);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_et_tanahike_ethiostudy_NativeInference_nativeResetStop(JNIEnv *, jobject) {
+    stop_requested.store(false);
 }
 
 extern "C" JNIEXPORT void JNICALL

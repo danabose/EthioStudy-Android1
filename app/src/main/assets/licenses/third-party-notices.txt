@@ -1,0 +1,21 @@
+EthioStudy Pro native translation components
+
+CTranslate2 v4.8.4
+Copyright OpenNMT contributors. Licensed under the MIT License.
+Source: https://github.com/OpenNMT/CTranslate2/tree/v4.8.4
+
+SentencePiece v0.2.0
+Copyright Google LLC. Licensed under the Apache License, Version 2.0.
+Source: https://github.com/google/sentencepiece/tree/v0.2.0
+The SentencePiece source distribution includes protobuf-lite and other third-party
+components with their own notices in its third_party directory.
+
+The CTranslate2 build uses its pinned ruy and spdlog submodules. Their upstream
+license notices are included with the respective source distributions.
+
+NLLB-200 distilled 600M INT8 model
+The model is not included in this application. If downloaded by the user, its
+weights are served by Hugging Face from JustFrederik/nllb-200-distilled-600M-ct2-int8,
+revision 302d78f00e6fdb50a1064059df7c392b735e9d05. The model is identified as
+CC BY-NC 4.0; see https://creativecommons.org/licenses/by-nc/4.0/ and the model
+repository card. The app requires the user to accept those terms before download.

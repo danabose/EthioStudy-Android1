@@ -17,7 +17,7 @@
     "Afar (Qafar af)", "English", "Arabic", "French", "Swahili", "Spanish"
   ];
   const CLOUD_MODELS = {
-    gemini: [["gemini-2.5-flash", "Gemini 2.5 Flash"], ["gemini-2.0-flash", "Gemini 2.0 Flash"]],
+    gemini: [["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"], ["gemini-helium", "Gemini Helium"]],
     openai: [["gpt-4o-mini", "GPT-4o mini"], ["gpt-4o", "GPT-4o"]]
   };
   const $ = (selector, root = document) => root.querySelector(selector);
@@ -25,7 +25,9 @@
   const state = {
     books: [], notes: [], models: [], settings: {}, downloads: new Set(), activeRequest: null, stream: null,
     proofByPage: {}, pendingAction: null, selectedVisualHtml: "", visualRequest: false,
-    calcExpression: "", degrees: true, toastTimer: null, lastPrompt: ""
+    calcExpression: "", degrees: true, toastTimer: null, lastPrompt: "",
+    nllb: {ready: false, loaded: false, downloading: false, downloadedBytes: 0, partialBytes: 0, totalBytes: 630016302, percent: 0},
+    translationRequest: null
   };
 
   window.addEventListener("DOMContentLoaded", initialize);
@@ -49,6 +51,7 @@
     state.books = data.books || [];
     state.notes = data.notes || [];
     state.models = data.models || [];
+    state.nllb = data.nllb || state.nllb;
     state.settings = data.settings || {};
     renderBooks();
     renderModels();
@@ -64,6 +67,7 @@
     setProviderView();
     populateCloudModels();
     updateKeyStatus(state.settings);
+    renderNllbStatus();
     const currentModel = state.models.find(model => model.id === state.settings.selectedModel);
     if (currentModel) $("#modelSelect").value = currentModel.id;
     $("#personaStrip").textContent = currentModel ? `Hakim · ${currentModel.label}` : "Hakim · Choose a model";
@@ -104,6 +108,12 @@
     });
     $("#loadModelButton").addEventListener("click", () => EthioStudy.loadModel($("#modelSelect").value));
     $("#languageSelect").addEventListener("change", event => EthioStudy.saveSetting("language", event.target.value));
+    $("#nllbLicenseConsent").addEventListener("change", event => {
+      state.nllb.licenseAccepted = event.target.checked;
+      EthioStudy.saveSetting("nllbLicenseAccepted", String(event.target.checked));
+      renderNllbStatus();
+    });
+    $("#nllbInput").addEventListener("input", updateTranslationControls);
     $("#agentToggle").addEventListener("click", () => {
       const enabled = $("#agentToggle").getAttribute("aria-pressed") !== "true";
       $("#agentToggle").setAttribute("aria-pressed", String(enabled));
@@ -152,6 +162,35 @@
         state.models = Array.isArray(data) ? data : [];
         renderModels();
         break;
+      case "nllbDownloadProgress":
+        state.nllb = {...state.nllb, ...data, downloading: true};
+        renderNllbStatus();
+        break;
+      case "nllbDownloadComplete":
+      case "nllbDownloadCancelled":
+      case "nllbModelLoaded":
+      case "nllbModelUnloaded":
+      case "nllbModelDeleted":
+        state.nllb = {...state.nllb, ...data, downloading: false};
+        renderNllbStatus();
+        if (event.event === "nllbDownloadComplete") toast("NLLB model verified and ready. Load it to translate offline.");
+        if (event.event === "nllbDownloadCancelled") toast("Download paused. Verified partial files are kept for resume.");
+        if (event.event === "nllbModelLoaded") {
+          $("#personaStrip").textContent = "NLLB · Translation active";
+          toast("NLLB translator loaded. Hakim was unloaded to protect available memory.");
+        }
+        if (event.event === "nllbModelUnloaded") {
+          $("#personaStrip").textContent = "Hakim · Load model to chat";
+          toast("NLLB translator unloaded; its downloaded files are kept.");
+        }
+        if (event.event === "nllbModelDeleted") toast("NLLB model files deleted.");
+        break;
+      case "nllbTranslationComplete":
+        if (id !== state.translationRequest) break;
+        $("#nllbOutput").textContent = String(data.text || "");
+        state.translationRequest = null;
+        updateTranslationControls();
+        break;
       case "downloadProgress":
         updateDownloadProgress(id, data);
         break;
@@ -190,7 +229,7 @@
         break;
       case "chatComplete":
         if (id !== state.activeRequest) break;
-        finishStreamingMessage();
+        finishStreamingMessage(data.cancelled !== true);
         break;
       case "pageProof":
         $("#proofTitle").textContent = `${data.title} · page ${data.page}`;
@@ -215,6 +254,11 @@
       case "error":
         if (state.downloads.delete(id)) refreshModels();
         if (id && id === state.activeRequest) finishStreamingMessage(false);
+        if (id === state.translationRequest) {
+          state.translationRequest = null;
+          updateTranslationControls();
+        }
+        if (id === "nllb-200") refreshNllbStatus();
         toast(data.message || "The requested operation failed.");
         break;
       default:
@@ -259,6 +303,76 @@
     const current = state.models.find(model => model.id === $("#modelSelect").value);
     $("#loadModelButton").textContent = current?.downloaded ? "Load model" : "Select model";
   }
+
+  function renderNllbStatus() {
+    const nllb = state.nllb;
+    $("#nllbLicenseConsent").checked = Boolean(nllb.licenseAccepted);
+    const done = Number(nllb.downloadedBytes) || 0;
+    const partial = Number(nllb.partialBytes) || 0;
+    const total = Number(nllb.totalBytes) || 630016302;
+    const percent = nllb.downloading
+      ? Math.min(100, Math.floor(((Number(nllb.overallBytes) || done + partial) * 100) / total))
+      : Number(nllb.percent) || Math.floor((done * 100) / total);
+    $("#nllbProgressFill").style.width = `${percent}%`;
+    $("#nllbProgressTrack").classList.toggle("hidden", !nllb.downloading && done === 0 && partial === 0);
+    $("#nllbProgressText").textContent = nllb.downloading
+      ? `${nllb.file || "Model files"} · ${formatBytes(Number(nllb.received) || 0)} / ${formatBytes(Number(nllb.fileBytes) || 0)}`
+      : `${formatBytes(done)} / ${formatBytes(total)}${partial ? ` · ${formatBytes(partial)} resumable` : ""}`;
+    $("#nllbStatus").textContent = nllb.loaded ? "Loaded · runs offline"
+      : nllb.downloading ? "Downloading NLLB files…"
+        : nllb.ready ? "Downloaded and verified · ready to load"
+          : "Model not installed";
+    $("#nllbDownloadButton").classList.toggle("hidden", nllb.ready);
+    $("#nllbDownloadButton").disabled = !nllb.licenseAccepted || nllb.downloading;
+    $("#nllbDownloadButton").textContent = partial ? "Resume download" : "Download · 630 MB";
+    $("#nllbCancelDownloadButton").classList.toggle("hidden", !nllb.downloading);
+    $("#nllbLoadButton").classList.toggle("hidden", !nllb.ready || nllb.loaded);
+    $("#nllbUnloadButton").classList.toggle("hidden", !nllb.loaded);
+    $("#nllbDeleteButton").classList.toggle("hidden", done === 0 && partial === 0);
+    $("#nllbDeleteButton").disabled = nllb.downloading;
+    updateTranslationControls();
+  }
+
+  function updateTranslationControls() {
+    if (!$("#nllbTranslateButton")) return;
+    $("#nllbTranslateButton").disabled = !state.nllb.loaded ||
+      !$("#nllbInput").value.trim() || Boolean(state.translationRequest);
+    $("#nllbTranslateButton").classList.toggle("hidden", Boolean(state.translationRequest));
+    $("#nllbCancelTranslationButton").classList.toggle("hidden", !state.translationRequest);
+  }
+
+  function refreshNllbStatus() {
+    try {
+      state.nllb = JSON.parse(EthioStudy.nllbStatus());
+      renderNllbStatus();
+    } catch (_) {
+      toast("Could not refresh offline translator status.");
+    }
+  }
+
+  window.startNllbDownload = () => {
+    if (!state.nllb.licenseAccepted) return toast("Accept the model license before downloading.");
+    EthioStudy.startNllbDownload();
+  };
+  window.deleteNllbModel = () => {
+    EthioStudy.deleteNllbModel();
+  };
+  window.translateOffline = () => {
+    const text = $("#nllbInput").value.trim();
+    if (!text) return toast("Enter text to translate.");
+    if (state.translationRequest) return;
+    const requestId = makeId();
+    state.translationRequest = requestId;
+    $("#nllbOutput").textContent = "Translating on this device…";
+    updateTranslationControls();
+    EthioStudy.translateOffline(text, $("#nllbSourceLanguage").value, $("#nllbTargetLanguage").value, requestId);
+  };
+  window.cancelOfflineTranslation = () => {
+    if (state.translationRequest) {
+      $("#nllbOutput").textContent = "Stopping translation…";
+      EthioStudy.cancelOfflineTranslation();
+    }
+  };
 
   window.selectModel = id => {
     $("#modelSelect").value = id;
@@ -342,7 +456,8 @@
     $("#cloudModelSelect").innerHTML = CLOUD_MODELS[provider].map(([value, title]) =>
       `<option value="${value}">${title}</option>`).join("");
     const key = cloudModelSettingKey(provider);
-    const desired = state.settings[key] || (state.settings.cloudProvider === provider ? state.settings.cloudModel : "");
+    let desired = state.settings[key] || (state.settings.cloudProvider === provider ? state.settings.cloudModel : "");
+    if (provider === "gemini" && ["gemini-2.0-flash", "gemini-2.5-flash"].includes(desired)) desired = "";
     const selected = CLOUD_MODELS[provider].some(model => model[0] === desired) ? desired : CLOUD_MODELS[provider][0][0];
     $("#cloudModelSelect").value = selected;
     state.settings.cloudProvider = provider;
