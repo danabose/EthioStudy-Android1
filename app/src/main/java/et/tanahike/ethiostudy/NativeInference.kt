@@ -1,6 +1,7 @@
 package et.tanahike.ethiostudy
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -29,16 +30,28 @@ object NativeInference {
         return result
     }
 
-    fun stream(prompt: String): Flow<String> = callbackFlow<String> {
+    @Synchronized
+    fun initialize(nativeLibraryDir: String) {
+        nativeInitialize(nativeLibraryDir)
+    }
+
+    fun stream(prompt: String, onProgress: (String) -> Unit): Flow<String> = callbackFlow<String> {
         stopped.set(false)
         stoppedByUser.set(false)
         nativeResetStop()
         check(loadedPath != null) { "Choose and download a Hakim model before starting offline chat." }
+        val producer = this
         launch(Dispatchers.IO) {
-            nativeGenerate(prompt, 512) { bytes ->
-                if (!stopped.get()) trySend(bytes)
+            try {
+                nativeGenerate(prompt, 512, { bytes ->
+                    if (!stopped.get()) trySend(bytes)
+                }, onProgress)
+                producer.close()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                producer.close(error)
             }
-            close()
         }
         awaitClose {
             stopped.set(true)
@@ -59,8 +72,14 @@ object NativeInference {
     }
 
     private external fun nativeLoadModel(path: String, contextSize: Int): Boolean
+    private external fun nativeInitialize(nativeLibraryDir: String)
     private external fun nativeResetStop()
-    private external fun nativeGenerate(prompt: String, maxTokens: Int, onToken: (String) -> Unit)
+    private external fun nativeGenerate(
+        prompt: String,
+        maxTokens: Int,
+        onToken: (String) -> Unit,
+        onProgress: (String) -> Unit
+    )
     private external fun nativeStop()
     private external fun nativeUnload()
 }

@@ -19,8 +19,26 @@ android {
         externalNativeBuild {
             cmake {
                 cppFlags += listOf("-std=c++17", "-fexceptions", "-frtti")
-                arguments += listOf("-DANDROID_STL=c++_shared", "-DLLAMA_BUILD_TESTS=OFF", "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF")
-                targets += listOf("ethiostudy_jni", "nllb_jni")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    "-DLLAMA_BUILD_TESTS=OFF",
+                    "-DLLAMA_BUILD_EXAMPLES=OFF",
+                    "-DLLAMA_BUILD_SERVER=OFF",
+                    "-DGGML_BACKEND_DL=ON",
+                    "-DGGML_CPU_ALL_VARIANTS=ON",
+                    "-DGGML_LLAMAFILE=OFF"
+                )
+                targets += listOf(
+                    "ethiostudy_jni",
+                    "nllb_jni",
+                    "ggml-cpu-android_armv8.0_1",
+                    "ggml-cpu-android_armv8.2_1",
+                    "ggml-cpu-android_armv8.2_2",
+                    "ggml-cpu-android_armv8.6_1",
+                    "ggml-cpu-android_armv9.0_1",
+                    "ggml-cpu-android_armv9.2_1",
+                    "ggml-cpu-android_armv9.2_2"
+                )
             }
         }
     }

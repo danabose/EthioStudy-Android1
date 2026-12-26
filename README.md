@@ -14,7 +14,7 @@ The native CMake project expects the pinned llama.cpp checkout at `app/src/main/
 
 ## Included capabilities
 
-- JNI llama.cpp generation on-device, ChatML prompts, UTF-8-safe streamed tokens, stop control, live token rate, 2048-token context, and a device-memory warning.
+- JNI llama.cpp generation on-device with runtime-selected ARM CPU kernels, ChatML prompts, UTF-8-safe streamed tokens, stop control, decode-only live token rate (excluding prompt evaluation), 2048-token context, and a device-memory warning.
 - Four Hakim GGUF model presets, resumable HTTP downloads with progress/pause/delete, and offline SAF model import.
 - Genuine offline NLLB-200 INT8 translation among English, Amharic, Afaan Oromo, Tigrinya, and Somali using the native CTranslate2/SentencePiece engine. Its resumable downloads are pinned by revision, expected size, and SHA-256; translation runs locally after setup. The 600M model may need over 1 GB of working memory.
 - PDF per-page extraction and text, Markdown, Python, JSON, CSV, and HTTP(S) page indexing; private SQLite library/notes/settings; pure Kotlin BM25 retrieval; clickable exact PDF page proofs.

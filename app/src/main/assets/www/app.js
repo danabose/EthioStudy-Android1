@@ -221,22 +221,36 @@
         if (id !== state.activeRequest) break;
         state.activeRequest = id;
         state.proofByPage = data.proofs || {};
-        state.stream = {started: Date.now(), tokens: 0, text: "", element: null, question: state.lastPrompt};
+        state.stream = {started: performance.now(), tokenTimes: [], tokens: 0, text: "", element: null, question: state.lastPrompt, stage: "Starting native inference"};
         $("#stopButton").classList.remove("hidden");
         $("#sendButton").classList.add("hidden");
-        $("#tokenRate").textContent = "Starting…";
+        $("#tokenRate").textContent = state.stream.stage;
         $("#personaStrip").textContent = data.model || "Hakim";
         createStreamingMessage(data.model || "Hakim");
         break;
+      case "chatProgress":
+        if (id !== state.activeRequest || !state.stream) break;
+        state.stream.stage = String(data.stage || "Running on device");
+        if (state.stream.element) $(".live-indicator", state.stream.element).textContent = state.stream.stage;
+        $("#tokenRate").textContent = state.stream.stage;
+        break;
       case "chatToken":
         if (id !== state.activeRequest || !state.stream) break;
+        {
+          const now = performance.now();
+          state.stream.tokenTimes.push(now);
+          while (state.stream.tokenTimes.length > 2 &&
+                 state.stream.tokenTimes[0] < now - 5000) {
+            state.stream.tokenTimes.shift();
+          }
+        }
         state.stream.text += String(data.text || "");
         state.stream.tokens += 1;
-        updateStreamingMessage();
+        scheduleStreamingMessageUpdate(state.stream);
         break;
       case "chatComplete":
         if (id !== state.activeRequest) break;
-        finishStreamingMessage(data.cancelled !== true);
+        finishStreamingMessage(data.cancelled !== true, data.cancelled === true);
         break;
       case "pageProof":
         $("#proofTitle").textContent = `${data.title} · page ${data.page}`;
@@ -260,7 +274,7 @@
         break;
       case "error":
         if (state.downloads.delete(id)) refreshModels();
-        if (id && id === state.activeRequest) finishStreamingMessage(false);
+        if (id && id === state.activeRequest) finishStreamingMessage(false, false, data.message);
         if (id === state.translationRequest) {
           state.translationRequest = null;
           updateTranslationControls();
@@ -580,7 +594,7 @@
     $("#questionInput").value = "";
     const id = makeId();
     state.activeRequest = id;
-    state.stream = {started: Date.now(), tokens: 0, text: "", element: null, question};
+    state.stream = {started: performance.now(), tokenTimes: [], tokens: 0, text: "", element: null, question};
     $("#sendButton").classList.add("hidden");
     $("#stopButton").classList.remove("hidden");
     $("#tokenRate").textContent = "Preparing…";
@@ -591,7 +605,7 @@
     if (state.stream?.element) return;
     const card = document.createElement("article");
     card.className = "message assistant";
-    card.innerHTML = `<div class="message-head"><span>${escapeHtml(persona)}</span><span class="live-indicator">Thinking…</span></div><div class="message-content"></div><div class="message-progress"></div>`;
+    card.innerHTML = `<div class="message-head"><span>${escapeHtml(persona)}</span><span class="live-indicator">${escapeHtml(state.stream?.stage || "Thinking…")}</span></div><div class="message-content"></div><div class="message-progress"></div>`;
     $("#chatMessages").appendChild(card);
     state.stream.element = card;
     $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
@@ -600,18 +614,33 @@
     if (!state.stream?.element) createStreamingMessage("Hakim");
     const message = state.stream.element;
     $(".message-content", message).innerHTML = markdownHtml(state.stream.text);
-    const elapsed = Math.max((Date.now() - state.stream.started) / 1000, 0.2);
-    const rate = state.stream.tokens / elapsed;
-    $(".live-indicator", message).textContent = `${rate.toFixed(1)} tok/s`;
+    const times = state.stream.tokenTimes;
+    const elapsed = times.length > 1 ? (times[times.length - 1] - times[0]) / 1000 : 0;
+    const rate = elapsed > 0 ? (times.length - 1) / elapsed : 0;
+    const rateLabel = rate > 0 ? `${rate.toFixed(1)} tok/s` : "Measuring decode speed…";
+    $(".live-indicator", message).textContent = rateLabel;
     $(".message-progress", message).textContent = `${state.stream.tokens} streamed token pieces`;
-    $("#tokenRate").textContent = `${rate.toFixed(1)} tok/s`;
+    $("#tokenRate").textContent = rateLabel;
     $("#chatMessages").scrollTop = $("#chatMessages").scrollHeight;
   }
-  function finishStreamingMessage(success = true) {
+  function scheduleStreamingMessageUpdate(stream) {
+    if (stream.renderScheduled) return;
+    stream.renderScheduled = true;
+    requestAnimationFrame(() => {
+      if (state.stream !== stream) return;
+      stream.renderScheduled = false;
+      updateStreamingMessage();
+    });
+  }
+  function finishStreamingMessage(success = true, cancelled = false, failureMessage = "") {
     const stream = state.stream;
     if (stream?.element) {
-      $(".live-indicator", stream.element).textContent = success ? "Complete" : "Stopped";
+      updateStreamingMessage();
+      $(".live-indicator", stream.element).textContent = success ? "Complete" : cancelled ? "Stopped" : "Failed";
       $(".message-progress", stream.element).textContent = "";
+      if (!success && !cancelled && !stream.text) {
+        $(".message-content", stream.element).textContent = failureMessage || "The model failed before returning an answer.";
+      }
       if (success) addMessageActions(stream.element, stream.text, stream.question);
       if (state.visualRequest && success) showVisualFromResponse(stream.text);
     }

@@ -529,6 +529,7 @@ class StudyBridge(private val activity: MainActivity) {
                 require(file.isFile && file.length() > 0) { "Download or import this model before selecting it." }
                 NllbNative.cancel()
                 NllbNative.unload()
+                NativeInference.initialize(activity.applicationInfo.nativeLibraryDir)
                 check(NativeInference.load(file.absolutePath)) { "llama.cpp could not load this GGUF file. Verify its architecture and file integrity." }
                 store.putSetting("selectedModel", modelId)
                 JSONObject().put("id", modelId).put("name", models.find { it.id == modelId }?.label ?: file.name)
@@ -575,15 +576,20 @@ ${question.take(1000)}
                 .put("sourceCount", passages.size).put("proofs", proofMap))
             if (provider == "offline") {
                 try {
-                    val tokenChannel = NativeInference.stream(prompt).produceIn(this)
+                    val lastNativeStage = java.util.concurrent.atomic.AtomicReference("Preparing prompt")
+                    val tokenChannel = NativeInference.stream(prompt) { stage ->
+                        lastNativeStage.set(stage)
+                        sendEvent("chatProgress", requestId, JSONObject().put("stage", stage))
+                    }.produceIn(this)
                     var tokenCount = 0
                     try {
                         while (true) {
-                            val next = withTimeoutOrNull(120_000) { tokenChannel.receiveCatching() }
+                            val timeoutMillis = if (tokenCount == 0) 45_000L else 120_000L
+                            val next = withTimeoutOrNull(timeoutMillis) { tokenChannel.receiveCatching() }
                                 ?: run {
                                     NativeInference.stop()
                                     val detail = if (tokenCount == 0) "No first token arrived" else "Token generation stalled"
-                                    error("$detail within 120 seconds. Stop, close other apps, and reload the Hakim model.")
+                                    error("$detail within ${timeoutMillis / 1000} seconds at stage: ${lastNativeStage.get()}.")
                                 }
                             if (next.isClosed) {
                                 next.exceptionOrNull()?.let { throw it }
@@ -592,6 +598,9 @@ ${question.take(1000)}
                             val token = next.getOrNull() ?: continue
                             tokenCount += 1
                             sendEvent("chatToken", requestId, JSONObject().put("text", token))
+                        }
+                        if (tokenCount == 0 && !NativeInference.wasStoppedByUser) {
+                            error("The active Hakim model ended without producing any text. Try reloading it.")
                         }
                     } finally {
                         tokenChannel.cancel()

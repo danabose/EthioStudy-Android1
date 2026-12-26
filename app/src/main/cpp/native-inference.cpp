@@ -80,6 +80,23 @@ void throw_java(JNIEnv * env, const char * message) {
     if (exception != nullptr) env->ThrowNew(exception, message);
 }
 
+jmethodID function_invoke(JNIEnv * env, jobject callback) {
+    jclass callback_class = env->GetObjectClass(callback);
+    if (callback_class == nullptr) return nullptr;
+    jmethodID invoke = env->GetMethodID(callback_class, "invoke", "(Ljava/lang/Object;)Ljava/lang/Object;");
+    env->DeleteLocalRef(callback_class);
+    return invoke;
+}
+
+void emit_status(JNIEnv * env, jobject callback, jmethodID invoke, const char * status) {
+    if (callback == nullptr || invoke == nullptr || env->ExceptionCheck()) return;
+    jstring text = env->NewStringUTF(status);
+    if (text == nullptr) return;
+    jobject unused = env->CallObjectMethod(callback, invoke, text);
+    if (unused != nullptr) env->DeleteLocalRef(unused);
+    env->DeleteLocalRef(text);
+}
+
 std::string complete_utf8_prefix(const std::string & bytes, size_t & complete) {
     std::string output;
     size_t index = 0;
@@ -187,13 +204,34 @@ Java_et_tanahike_ethiostudy_NativeInference_nativeLoadModel(JNIEnv * env, jobjec
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_et_tanahike_ethiostudy_NativeInference_nativeInitialize(JNIEnv * env, jobject, jstring native_library_dir) {
+    const char * directory = env->GetStringUTFChars(native_library_dir, nullptr);
+    if (directory == nullptr) {
+        throw_java(env, "Could not locate the app's native libraries.");
+        return;
+    }
+    std::call_once(backend_once, [directory] {
+        ggml_backend_load_all_from_path(directory);
+        llama_backend_init();
+    });
+    env->ReleaseStringUTFChars(native_library_dir, directory);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_et_tanahike_ethiostudy_NativeInference_nativeGenerate(
-    JNIEnv * env, jobject, jstring prompt, jint max_tokens, jobject callback) {
+    JNIEnv * env, jobject, jstring prompt, jint max_tokens, jobject callback, jobject progress_callback) {
     std::lock_guard<std::mutex> guard(inference_mutex);
     if (model == nullptr || context == nullptr) {
         throw_java(env, "Load a GGUF model before generating a response.");
         return;
     }
+    const jmethodID progress_invoke = function_invoke(env, progress_callback);
+    if (progress_invoke == nullptr) {
+        throw_java(env, "Could not initialize the inference progress callback.");
+        return;
+    }
+    emit_status(env, progress_callback, progress_invoke, "Preparing prompt");
+    if (env->ExceptionCheck()) return;
     const std::string prompt_text = jstring_to_utf8(env, prompt);
     if (env->ExceptionCheck()) return;
     const llama_vocab * vocab = llama_model_get_vocab(model);
@@ -212,6 +250,8 @@ Java_et_tanahike_ethiostudy_NativeInference_nativeGenerate(
     }
     tokens.resize(static_cast<size_t>(token_count));
     llama_memory_clear(llama_get_memory(context), true);
+    emit_status(env, progress_callback, progress_invoke, "Evaluating prompt");
+    if (env->ExceptionCheck()) return;
     struct llama_batch_ext * batch = llama_batch_ext_init(context);
     if (batch == nullptr) {
         throw_java(env, "llama.cpp could not allocate an inference batch.");
@@ -220,6 +260,11 @@ Java_et_tanahike_ethiostudy_NativeInference_nativeGenerate(
     if (!add_prompt_tokens(context, batch, tokens)) {
         llama_batch_ext_free(batch);
         throw_java(env, "llama.cpp could not evaluate the prompt.");
+        return;
+    }
+    emit_status(env, progress_callback, progress_invoke, "Prompt evaluated; generating answer");
+    if (env->ExceptionCheck()) {
+        llama_batch_ext_free(batch);
         return;
     }
     llama_sampler_chain_params sampler_params = llama_sampler_chain_default_params();
