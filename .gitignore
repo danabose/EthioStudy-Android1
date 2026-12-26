@@ -1,0 +1,16 @@
+.gradle/
+**/build/
+.cxx/
+.externalNativeBuild/
+local.properties
+*.iml
+.idea/
+*.apk
+*.aab
+*.gguf
+*.keystore
+signing/
+.env
+pc_reference.py
+.vscode/
+app/src/main/cpp/llama.cpp/

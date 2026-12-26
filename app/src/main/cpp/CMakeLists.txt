@@ -1,0 +1,21 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(ethiostudy_jni LANGUAGES C CXX)
+
+set(LLAMA_CPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp")
+if(NOT EXISTS "${LLAMA_CPP_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "llama.cpp v1.1.1 is missing. Run the repository build workflow or clone the pinned tag into app/src/main/cpp/llama.cpp.")
+endif()
+
+set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -Wl,-z,max-page-size=16384")
+set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+add_subdirectory("${LLAMA_CPP_DIR}" "${CMAKE_BINARY_DIR}/llama")
+
+add_library(ethiostudy_jni SHARED native-inference.cpp)
+target_include_directories(ethiostudy_jni PRIVATE "${LLAMA_CPP_DIR}/include")
+target_link_libraries(ethiostudy_jni PRIVATE llama android log)
+target_link_options(ethiostudy_jni PRIVATE "-Wl,-z,max-page-size=16384")

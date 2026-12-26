@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#f7f0df">
+  <title>EthioStudy Pro</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="ethiopian-stripe" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark">E</span>
+      <span><strong>EthioStudy Pro</strong><small>Tanahike School · offline-first</small></span>
+    </div>
+    <div class="top-actions">
+      <span id="connectionBadge" class="badge"><i></i> On device</span>
+      <button id="agentToggle" class="agent-toggle" type="button" aria-pressed="false">Agentic: OFF</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="screen-sources" class="screen active" aria-label="Sources">
+      <div class="page-heading">
+        <div><span class="eyebrow">YOUR STUDY DESK</span><h1>Sources &amp; models</h1>
+          <p>Bring your textbooks. Study without a connection.</p></div>
+        <button class="primary" type="button" onclick="EthioStudy.pickSource()">＋ Add a book</button>
+      </div>
+      <section class="panel ai-panel">
+        <div class="section-title"><div><span class="eyebrow">PRIVATE BY DESIGN</span><h2>Choose your tutor</h2></div>
+          <label class="mode-switch"><span>Offline AI</span><input id="providerToggle" type="checkbox" aria-label="Use online cloud AI"><span class="switch-ui"></span><span>Online AI</span></label>
+        </div>
+        <div id="offlineModels">
+          <div class="model-summary">
+            <label class="select-label" for="modelSelect">Hakim model</label>
+            <select id="modelSelect" class="select"></select>
+            <button class="secondary" id="loadModelButton" type="button">Load model</button>
+          </div>
+          <p class="muted warning">⚠ On-device models need several hundred MB to ~2 GB of storage and may use substantial RAM. Close other apps on phones with limited memory.</p>
+          <div id="modelCards" class="model-grid"></div>
+          <div class="import-row"><span>Already have a model?</span><button class="text-button" type="button" onclick="EthioStudy.pickModel()">Import a local .gguf file</button></div>
+        </div>
+        <div id="onlineModels" class="hidden">
+          <div class="cloud-selectors">
+            <label class="select-label">Provider
+              <select id="providerSelect" class="select"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select>
+            </label>
+            <label class="select-label">Cloud model<select id="cloudModelSelect" class="select"></select></label>
+          </div>
+          <p class="muted warning">Online AI sends your question and selected textbook excerpts to the provider you choose. Provider data and billing terms apply.</p>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="section-title"><div><span class="eyebrow">YOUR LIBRARY</span><h2>Textbooks &amp; notes</h2></div>
+          <button class="secondary" type="button" onclick="openUrlDialog()">＋ Textbook URL</button></div>
+        <div class="source-tools"><span id="bookCount">No sources indexed</span><button class="text-button" onclick="EthioStudy.pickSource()">Add files</button></div>
+        <div id="bookList" class="book-list"><div class="empty-state">Add a PDF, text file, or textbook URL to search it while you study.</div></div>
+      </section>
+    </section>
+
+    <section id="screen-chat" class="screen" aria-label="Chat">
+      <div class="chat-head">
+        <div><span class="eyebrow">YOUR STUDY PARTNER</span><h1>Ask Hakim</h1></div>
+        <div class="chat-actions"><span id="personaStrip" class="persona-strip">Hakim · Choose a model</span><button class="icon-button" title="Clear Chat" onclick="clearChat()">Clear</button></div>
+      </div>
+      <div id="chatMessages" class="chat-messages">
+        <article class="welcome-card"><span class="welcome-emoji">✎</span><h2>Learn from your own books.</h2>
+          <p>Pick a downloaded Hakim model for private offline chat, or choose a cloud provider in Sources. Textbook answers include clickable page proof.</p>
+          <div class="quick-prompts"><button onclick="requestAgent('visual')">Visual HTML</button><button onclick="requestAgent('youtube')">Play YouTube</button><button onclick="requestAgent('files')">Files</button><button onclick="setPrompt('Please explain this in Amharic: ')">በአማርኛ</button></div>
+        </article>
+      </div>
+      <div class="composer-wrap">
+        <div id="quickMenu" class="quick-menu hidden">
+          <button onclick="requestAgent('visual')">▧ Visual HTML</button><button onclick="requestAgent('youtube')">▶ Play YouTube</button>
+          <button onclick="requestAgent('files')">▤ Files workspace</button><button onclick="showCalculator()">⌗ Calculator</button>
+        </div>
+        <div class="composer">
+          <button id="plusButton" class="plus-button" type="button" aria-label="More tools">＋</button>
+          <textarea id="questionInput" rows="1" placeholder="Ask a question about your studies…" aria-label="Your question"></textarea>
+          <button id="stopButton" class="stop-button hidden" type="button" onclick="EthioStudy.stopChat()">Stop</button>
+          <button id="sendButton" class="send-button" type="button" onclick="sendQuestion()">Ask ↗</button>
+        </div>
+        <div class="composer-foot"><div class="chip-row"><button class="prompt-chip" onclick="requestAgent('visual')">Visual HTML</button><button class="prompt-chip" onclick="requestAgent('youtube')">Play YouTube</button><button class="prompt-chip" onclick="requestAgent('files')">Files</button><button class="prompt-chip" onclick="setPrompt('Please explain in Amharic: ')">በአማርኛ</button></div>
+          <span id="tokenRate" class="token-rate"></span></div>
+      </div>
+    </section>
+
+    <section id="screen-studio" class="screen" aria-label="Studio and notes">
+      <div class="page-heading"><div><span class="eyebrow">PRACTICE · CREATE · REMEMBER</span><h1>Studio &amp; Notes</h1><p>Make exam practice from your selected textbook sources.</p></div>
+        <button class="secondary" type="button" onclick="exportNotes()">Export .md</button></div>
+      <div class="studio-grid">
+        <button class="studio-card green" onclick="studioPrompt('quiz')"><span class="studio-icon">✓</span><strong>ESSLCE Quiz</strong><small>5 multiple-choice questions based on your selected sources.</small></button>
+        <button class="studio-card blue" onclick="studioPrompt('visual')"><span class="studio-icon">▥</span><strong>Visual</strong><small>Ask your AI tutor for a visual. Preview HTML safely.</small></button>
+        <button class="studio-card gold" onclick="studioPrompt('guide')"><span class="studio-icon">☷</span><strong>Study Guide</strong><small>Build a structured revision guide from your books.</small></button>
+        <button class="studio-card purple" onclick="showCalculator()"><span class="studio-icon">√</span><strong>Scientific Calculator</strong><small>Trigonometry, logarithms, powers, factorials and more.</small></button>
+      </div>
+      <section class="panel visual-panel hidden" id="visualPanel">
+        <div class="section-title"><div><span class="eyebrow">SANDBOXED PREVIEW</span><h2 id="visualTitle">Visual HTML</h2></div>
+          <div class="button-row"><button class="secondary" onclick="toggleVisualCode()">&lt;/&gt; Code</button><button class="secondary" onclick="copyVisual()">Copy HTML</button><button class="secondary" onclick="fullscreenVisual()">Fullscreen</button><button class="secondary" onclick="pinVisual()">＋ Pin</button><button class="icon-button" onclick="closeVisual()">×</button></div>
+        </div>
+        <textarea id="visualCode" class="code-editor hidden" spellcheck="false" aria-label="Visual HTML source"></textarea>
+        <iframe id="visualFrame" class="visual-frame" sandbox="allow-scripts" allowfullscreen title="Sandboxed visual preview"></iframe>
+      </section>
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">SAVED FOR LATER</span><h2>Pinned notes</h2></div></div>
+        <div id="notesList" class="notes-list"><div class="empty-state">Pin useful tutor answers to keep them here.</div></div></section>
+      <section id="filesPanel" class="panel hidden">
+        <div class="section-title"><div><span class="eyebrow">PRIVATE APP STORAGE</span><h2>Files workspace</h2></div><button class="secondary" onclick="createWorkspaceFile()">＋ New file</button></div>
+        <div id="workspaceFiles" class="book-list"></div>
+      </section>
+    </section>
+
+    <section id="screen-settings" class="screen" aria-label="Settings">
+      <div class="page-heading"><div><span class="eyebrow">PERSONALIZE YOUR DESK</span><h1>Settings</h1><p>Your preferences and language tools stay on this device.</p></div></div>
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">YOUR READING DESK</span><h2>Choose a theme</h2></div></div>
+        <div id="themeGrid" class="theme-grid"></div></section>
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">MULTILINGUAL SUPPORT</span><h2>Response language</h2></div></div>
+        <label class="select-label" for="languageSelect">Tutor response language</label><select id="languageSelect" class="select wide-select"></select>
+        <div class="status-card"><strong>Language Bridge · optional ONNX Runtime</strong><p>Hakim and cloud models follow multilingual prompts directly. An offline translation model is not bundled; the bridge is an honest optional integration point, not a translation service running in the background.</p><span class="status-pill">Not installed · no translation engine active</span></div>
+      </section>
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">OPTIONAL CLOUD PROVIDERS</span><h2>Secure API keys</h2></div></div>
+        <p class="muted">Keys are encrypted with Android Keystore and are never displayed back to the web UI. Offline AI does not need a key.</p>
+        <label class="select-label" for="keyProvider">Provider</label><select id="keyProvider" class="select wide-select"><option value="gemini">Google Gemini</option><option value="openai">OpenAI</option></select>
+        <label class="select-label" for="apiKeyInput" style="margin-top:10px">API key</label><input id="apiKeyInput" type="password" autocomplete="off" placeholder="Paste a provider API key">
+        <div class="button-row" style="margin-top:10px"><button class="primary" onclick="saveApiKey()">Save key securely</button><button class="secondary" onclick="EthioStudy.pickKeyFile(document.getElementById('keyProvider').value)">Upload Key File (.txt/.env/.json/.key)</button></div>
+        <p id="keyStatus" class="muted"></p>
+      </section>
+      <section class="panel"><div class="section-title"><div><span class="eyebrow">ABOUT</span><h2>EthioStudy Pro</h2></div></div>
+        <p class="about-copy"><strong>Author:</strong> Daniel Aschalew · Tanahike School, Ethiopia<br><strong>Version:</strong> 1.6.0 · Offline-first learning for Ethiopian students.</p>
+        <button class="secondary" onclick="EthioStudy.openAboutSite()">etyostudyal.ai.studio ↗</button></section>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button class="nav-item active" data-screen="sources"><span>▤</span>Sources</button>
+    <button class="nav-item" data-screen="chat"><span>✎</span>Chat</button>
+    <button class="nav-item" data-screen="studio"><span>▥</span>Studio</button>
+    <button class="nav-item" data-screen="settings"><span>⚙</span>Settings</button>
+  </nav>
+
+  <div id="urlDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="urlTitle">
+    <div class="modal-card"><button class="modal-close" onclick="closeModal('urlDialog')">×</button><span class="eyebrow">ADD A WEB TEXTBOOK</span><h2 id="urlTitle">Fetch a readable page</h2>
+      <p>Only the page text is saved in your local source library.</p><input id="urlInput" type="url" placeholder="https://example.org/textbook-page">
+      <div class="modal-actions"><button class="secondary" onclick="closeModal('urlDialog')">Cancel</button><button class="primary" onclick="submitUrl()">Fetch &amp; index</button></div></div>
+  </div>
+  <div id="approvalDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="approvalTitle">
+    <div class="modal-card"><button class="modal-close" onclick="closeModal('approvalDialog')">×</button><span class="eyebrow">PERMISSION FIRST</span><h2 id="approvalTitle">Approve this action?</h2><p id="approvalDescription"></p>
+      <div id="approvalInputWrap" class="hidden"><label id="approvalInputLabel" for="approvalInput"></label><input id="approvalInput" type="text"></div>
+      <div class="modal-actions"><button class="secondary" onclick="closeModal('approvalDialog')">Not now</button><button class="primary" onclick="approveAgentAction()">Approve once</button></div></div>
+  </div>
+  <div id="proofDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="proofTitle">
+    <div class="modal-card proof-card"><button class="modal-close" onclick="closeModal('proofDialog')">×</button><span class="eyebrow">TEXTBOOK PAGE PROOF</span><h2 id="proofTitle">Page source</h2><div id="proofText" class="proof-text"></div></div>
+  </div>
+  <div id="calculatorDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="calcTitle">
+    <div class="modal-card calculator-card"><button class="modal-close" onclick="closeModal('calculatorDialog')">×</button><span class="eyebrow">SCIENTIFIC CALCULATOR</span><h2 id="calcTitle">Calculate</h2>
+      <div id="calcDisplay" class="calc-display">0</div><div class="calc-controls"><button id="angleToggle" class="secondary" onclick="toggleAngle()">DEG</button><button class="secondary" onclick="clearCalc()">AC</button><button class="secondary" onclick="backspaceCalc()">⌫</button></div>
+      <div id="calcKeys" class="calc-keys"></div><p id="calcError" class="calc-error"></p></div>
+  </div>
+  <div id="codeDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="codeTitle">
+    <div class="modal-card code-modal"><button class="modal-close" onclick="closeModal('codeDialog')">×</button><span class="eyebrow">SOURCE CODE</span><h2 id="codeTitle">Visual HTML</h2><pre id="codeText"></pre></div>
+  </div>
+  <div id="visualPromptDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="visualPromptTitle">
+    <div class="modal-card"><button class="modal-close" onclick="closeModal('visualPromptDialog')">×</button><span class="eyebrow">REAL AI GENERATION</span><h2 id="visualPromptTitle">What should the visual explain?</h2>
+      <input id="visualPromptInput" type="text" placeholder="e.g. the water cycle">
+      <div class="modal-actions"><button class="secondary" onclick="closeModal('visualPromptDialog')">Cancel</button><button class="primary" onclick="generateVisual()">Generate with AI</button></div></div>
+  </div>
+  <div id="fileDialog" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fileDialogTitle">
+    <div class="modal-card"><button class="modal-close" onclick="closeModal('fileDialog')">×</button><span class="eyebrow">PRIVATE FILE WORKSPACE</span><h2 id="fileDialogTitle">Create a local file</h2>
+      <label class="select-label" for="newFileName">File name</label><input id="newFileName" type="text" placeholder="revision-notes.md">
+      <label class="select-label" for="newFileContents" style="margin-top:9px">Contents</label><textarea id="newFileContents" class="code-editor" style="min-height:120px" placeholder="Write a note…"></textarea>
+      <div class="modal-actions"><button class="secondary" onclick="closeModal('fileDialog')">Cancel</button><button class="primary" onclick="saveWorkspaceFile()">Save file</button></div></div>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+name: Build EthioStudy Pro APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out project
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, NDK and CMake
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+
+      - name: Generate launcher icons from download.webp
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick webp
+          mkdir -p app/src/main/res/drawable-nodpi
+          trimmed="$(mktemp --suffix=.png)"
+          convert download.webp -trim +repage "$trimmed"
+          for entry in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+            density="${entry%%:*}"
+            pixels="${entry##*:}"
+            mkdir -p "app/src/main/res/mipmap-${density}"
+            convert "$trimmed" -resize "${pixels}x${pixels}" -background '#f7f0df' -gravity center -extent "${pixels}x${pixels}" -strip "png:/tmp/ethiostudy-${density}.png"
+            cwebp -quiet -q 90 "/tmp/ethiostudy-${density}.png" -o "app/src/main/res/mipmap-${density}/ic_launcher.webp"
+          done
+          convert "$trimmed" -resize 68%x68% -background none -gravity center -extent 432x432 -strip png:/tmp/ethiostudy-foreground.png
+          cwebp -quiet -lossless /tmp/ethiostudy-foreground.png -o app/src/main/res/drawable-nodpi/ic_launcher_foreground.webp
+          cwebp -quiet -lossless /tmp/ethiostudy-foreground.png -o app/src/main/res/drawable-nodpi/ic_splash_foreground.webp
+          rm -f "$trimmed" /tmp/ethiostudy-mdpi.png /tmp/ethiostudy-hdpi.png /tmp/ethiostudy-xhdpi.png /tmp/ethiostudy-xxhdpi.png /tmp/ethiostudy-xxxhdpi.png /tmp/ethiostudy-foreground.png
+
+      - name: Fetch pinned llama.cpp
+        run: |
+          git clone --depth 1 --branch v1.1.1 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
+
+      - name: Configure release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            mkdir -p signing
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > signing/release.keystore
+          else
+            echo "Release signing secrets are not all configured; the signed release build will be skipped."
+          fi
+
+      - name: Build debug APK
+        run: gradle :app:assembleDebug
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_FILE: ${{ github.workspace }}/signing/release.keystore
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            gradle :app:assembleRelease
+          else
+            echo "Skipping assembleRelease because one or more release signing secrets are missing."
+          fi
+
+      - name: Record APK SHA-256 checksums
+        shell: bash
+        run: |
+          {
+            echo "## EthioStudy Pro APK checksums"
+            echo '```text'
+            find app/build/outputs/apk -type f -name '*.apk' -print0 | sort -z | xargs -0 sha256sum
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: ethiostudy-pro-apk
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
