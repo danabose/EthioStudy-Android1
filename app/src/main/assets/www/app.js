@@ -70,7 +70,8 @@
     renderNllbStatus();
     const currentModel = state.models.find(model => model.id === state.settings.selectedModel);
     if (currentModel) $("#modelSelect").value = currentModel.id;
-    $("#personaStrip").textContent = currentModel ? `Hakim · ${currentModel.label}` : "Hakim · Choose a model";
+    renderModels();
+    updateModelActivationStatus();
   }
 
   function bindControls() {
@@ -176,11 +177,15 @@
         if (event.event === "nllbDownloadComplete") toast("NLLB model verified and ready. Load it to translate offline.");
         if (event.event === "nllbDownloadCancelled") toast("Download paused. Verified partial files are kept for resume.");
         if (event.event === "nllbModelLoaded") {
+          state.models = state.models.map(model => ({...model, active: false}));
+          renderModels();
           $("#personaStrip").textContent = "NLLB · Translation active";
           toast("NLLB translator loaded. Hakim was unloaded to protect available memory.");
         }
         if (event.event === "nllbModelUnloaded") {
-          $("#personaStrip").textContent = "Hakim · Load model to chat";
+          state.models = state.models.map(model => ({...model, active: false}));
+          renderModels();
+          updateModelActivationStatus();
           toast("NLLB translator unloaded; its downloaded files are kept.");
         }
         if (event.event === "nllbModelDeleted") toast("NLLB model files deleted.");
@@ -197,7 +202,7 @@
       case "downloadComplete":
         state.downloads.delete(id);
         refreshModels();
-        toast("Model download complete. Load it to start offline chat.");
+        toast("Model download complete. Load and activate it to start offline chat.");
         break;
       case "downloadCancelled":
         state.downloads.delete(id);
@@ -206,9 +211,11 @@
         break;
       case "modelLoaded":
         state.settings.selectedModel = data.id;
-        $("#personaStrip").textContent = `Hakim · ${data.name}`;
+        $("#modelSelect").value = data.id;
+        state.models = state.models.map(model => ({...model, active: model.id === data.id}));
         renderModels();
-        toast(`${data.name} loaded on device.`);
+        updateModelActivationStatus();
+        toast(`${data.name} loaded and active for offline chat.`);
         break;
       case "chatStarted":
         if (id !== state.activeRequest) break;
@@ -289,19 +296,42 @@
     if (state.models.some(model => model.id === selected)) $("#modelSelect").value = selected;
     $("#modelCards").innerHTML = state.models.map(model => {
       const chosen = model.id === $("#modelSelect").value;
+      const active = model.active === true;
       const downloading = state.downloads.has(model.id);
       const action = model.downloaded
-        ? `<button onclick="event.stopPropagation();loadModel('${escapeAttr(model.id)}')">Load</button><button class="danger" onclick="event.stopPropagation();deleteModel('${escapeAttr(model.id)}')">Delete</button>`
+        ? `${active ? `<button disabled>Active</button>` : `<button onclick="event.stopPropagation();loadModel('${escapeAttr(model.id)}')">Load &amp; activate</button>`}<button class="danger" onclick="event.stopPropagation();deleteModel('${escapeAttr(model.id)}')">Delete</button>`
         : downloading
           ? `<button class="danger" onclick="event.stopPropagation();cancelModelDownload('${escapeAttr(model.id)}')">Pause</button>`
           : `<button onclick="event.stopPropagation();startModelDownload('${escapeAttr(model.id)}')">${model.partialBytes ? "Resume" : "Download"}</button>${model.partialBytes ? `<button class="danger" onclick="event.stopPropagation();deleteModel('${escapeAttr(model.id)}')">Delete</button>` : ""}`;
-      return `<article class="model-card ${chosen ? "selected" : ""}" onclick="selectModel('${escapeAttr(model.id)}')">
-        <div class="model-name">${escapeHtml(model.label)}</div><div class="model-meta">${escapeHtml(model.repo || "Local GGUF")}<br>${model.downloaded ? formatBytes(model.bytes) : `${escapeHtml(model.size || "Imported")} · ${model.partialBytes ? `${formatBytes(model.partialBytes)} resumable` : "one-time download"}`}</div>
+      return `<article class="model-card ${chosen ? "selected" : ""} ${active ? "active-model" : ""}" onclick="selectModel('${escapeAttr(model.id)}')">
+        <div class="model-name">${escapeHtml(model.label)}${active ? `<span class="model-active-badge">ACTIVE</span>` : ""}</div><div class="model-meta">${escapeHtml(model.repo || "Local GGUF")}<br>${model.downloaded ? formatBytes(model.bytes) : `${escapeHtml(model.size || "Imported")} · ${model.partialBytes ? `${formatBytes(model.partialBytes)} resumable` : "one-time download"}`}</div>
         <div class="download-track ${downloading ? "" : "hidden"}" id="progress-${escapeAttr(model.id)}"><div class="download-fill"></div></div><div class="download-status" id="status-${escapeAttr(model.id)}">${model.partialBytes && !downloading ? `${formatBytes(model.partialBytes)} saved · resume supported` : ""}</div>
         <div class="model-card-actions">${action}</div></article>`;
     }).join("");
     const current = state.models.find(model => model.id === $("#modelSelect").value);
-    $("#loadModelButton").textContent = current?.downloaded ? "Load model" : "Select model";
+    const activateButton = $("#loadModelButton");
+    activateButton.textContent = current?.active ? "Active model"
+      : current?.downloaded ? "Load & activate" : "Download model first";
+    activateButton.disabled = !current?.downloaded || current.active === true;
+    updateModelActivationStatus();
+  }
+
+  function updateModelActivationStatus() {
+    const active = state.models.find(model => model.active === true);
+    const selected = state.models.find(model => model.id === $("#modelSelect").value);
+    if (active && active.id === selected?.id) {
+      $("#activeModelStatus").textContent = `${active.label} is active in memory and will answer offline chat.`;
+      $("#personaStrip").textContent = `Hakim · ${active.label} · Active`;
+    } else if (active && selected) {
+      $("#activeModelStatus").textContent = `${active.label} is active. ${selected.label} is selected; load and activate it to switch.`;
+      $("#personaStrip").textContent = `Hakim · ${active.label} · Active`;
+    } else if (selected?.downloaded) {
+      $("#activeModelStatus").textContent = `${selected.label} is downloaded but not active. Tap “Load & activate” before chatting offline.`;
+      $("#personaStrip").textContent = "Hakim · Activate a model to chat";
+    } else {
+      $("#activeModelStatus").textContent = "No active Hakim model. Download one, then load and activate it for offline chat.";
+      $("#personaStrip").textContent = "Hakim · Activate a model to chat";
+    }
   }
 
   function renderNllbStatus() {

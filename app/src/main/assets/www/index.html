@@ -37,6 +37,7 @@
             <select id="modelSelect" class="select"></select>
             <button class="secondary" id="loadModelButton" type="button">Load model</button>
           </div>
+          <p id="activeModelStatus" class="muted model-activation-status" aria-live="polite">No active Hakim model. Download one, then load and activate it for offline chat.</p>
           <p class="muted warning">⚠ On-device models need several hundred MB to ~2 GB of storage and may use substantial RAM. Close other apps on phones with limited memory.</p>
           <div id="modelCards" class="model-grid"></div>
           <div class="import-row"><span>Already have a model?</span><button class="text-button" type="button" onclick="EthioStudy.pickModel()">Import a local .gguf file</button></div>

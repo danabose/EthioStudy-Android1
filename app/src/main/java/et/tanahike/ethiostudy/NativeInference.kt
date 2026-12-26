@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 object NativeInference {
     @Volatile private var loadedPath: String? = null
+    val activeModelPath: String? get() = loadedPath
     private val stopped = AtomicBoolean(false)
     private val stoppedByUser = AtomicBoolean(false)
     val wasStoppedByUser: Boolean get() = stoppedByUser.get()

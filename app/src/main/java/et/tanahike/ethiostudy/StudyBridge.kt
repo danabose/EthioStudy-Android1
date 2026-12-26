@@ -99,7 +99,10 @@ class StudyBridge(private val activity: MainActivity) {
     fun unloadNllbModel() {
         scope.launch {
             runCatching { NllbNative.unload() }
-                .onSuccess { sendEvent("nllbModelUnloaded", "", nllbStatusJson()) }
+                .onSuccess {
+                    sendEvent("nllbModelUnloaded", "", nllbStatusJson())
+                    sendEvent("modelsChanged", "", modelsJson())
+                }
                 .onFailure { sendError("", it) }
         }
     }
@@ -254,8 +257,14 @@ class StudyBridge(private val activity: MainActivity) {
                 NativeInference.stop()
                 NativeInference.unload()
                 NllbNative.load(nllbDirectory.absolutePath)
-            }.onSuccess { sendEvent("nllbModelLoaded", "", nllbStatusJson()) }
-                .onFailure { sendError("", it) }
+            }.onSuccess {
+                sendEvent("nllbModelLoaded", "", nllbStatusJson())
+                sendEvent("modelsChanged", "", modelsJson())
+            }
+                .onFailure {
+                    sendError("", it)
+                    sendEvent("modelsChanged", "", modelsJson())
+                }
         }
     }
 
@@ -496,14 +505,16 @@ class StudyBridge(private val activity: MainActivity) {
             sendError("", IllegalStateException("Pause the download before deleting its files."))
             return
         }
-        if (store.getSetting("selectedModel", "hakim-0.5b") == modelId) {
-            NativeInference.stop()
-            NativeInference.unload()
-            store.putSetting("selectedModel", "hakim-0.5b")
-        }
         val model = models.find { it.id == modelId }
         val file = if (model == null) File(modelDirectory, sanitizeFileName(modelId.removePrefix("imported:")))
             else File(modelDirectory, model.file)
+        if (NativeInference.activeModelPath == file.canonicalPath) {
+            NativeInference.stop()
+            NativeInference.unload()
+        }
+        if (store.getSetting("selectedModel", "hakim-0.5b") == modelId) {
+            store.putSetting("selectedModel", "hakim-0.5b")
+        }
         if (file.exists() && !file.delete()) sendError("", IllegalStateException("Could not delete the selected model."))
         val partial = File(modelDirectory, "${model?.file ?: file.name}.part")
         if (partial.exists() && !partial.delete()) sendError("", IllegalStateException("Could not delete the partial model download."))
@@ -521,7 +532,11 @@ class StudyBridge(private val activity: MainActivity) {
                 check(NativeInference.load(file.absolutePath)) { "llama.cpp could not load this GGUF file. Verify its architecture and file integrity." }
                 store.putSetting("selectedModel", modelId)
                 JSONObject().put("id", modelId).put("name", models.find { it.id == modelId }?.label ?: file.name)
-            }.onSuccess { sendEvent("modelLoaded", "", it) }.onFailure { sendError("", it) }
+            }.onSuccess { sendEvent("modelLoaded", "", it) }
+                .onFailure {
+                    sendError("", it)
+                    sendEvent("modelsChanged", "", modelsJson())
+                }
         }
     }
 
@@ -723,13 +738,16 @@ ${question.take(1000)}
             val partial = File(modelDirectory, "${model.file}.part")
             result.put(JSONObject().put("id", model.id).put("label", model.label).put("repo", model.repo)
                 .put("file", model.file).put("size", model.size).put("downloaded", path.isFile)
+                .put("active", NativeInference.activeModelPath == path.canonicalPath)
                 .put("bytes", if (path.isFile) path.length() else 0L)
                 .put("partialBytes", if (partial.isFile) partial.length() else 0L))
         }
         modelDirectory.listFiles()?.filter { it.isFile && it.extension.equals("gguf", true) &&
             models.none { model -> model.file == it.name } }?.forEach {
             result.put(JSONObject().put("id", "imported:${it.name}").put("label", "${it.name} · Imported")
-                .put("file", it.name).put("downloaded", true).put("bytes", it.length()).put("partialBytes", 0))
+                .put("file", it.name).put("downloaded", true)
+                .put("active", NativeInference.activeModelPath == it.canonicalPath)
+                .put("bytes", it.length()).put("partialBytes", 0))
         }
     }
 
